@@ -277,29 +277,45 @@ El repo tiene que ser público para que se genere la provenance, y `repository.u
 
 ### Cómo llamarlo
 
-npm acepta un solo workflow por paquete, así que prod y dev salen del mismo `publish.yml`. Prod publica con `latest` cuando se publica un release de GitHub. Dev publica un prerelease con el dist-tag `dev` cuando el pull request lleva el label `publish-dev`.
+npm acepta un solo workflow por paquete, así que prod y dev salen del mismo `publish.yml`. Prod corre semantic-release en cada push a la rama base y, si hay release, publica esa versión con `latest`: el job `prod` usa los outputs `published`, `version` y `sha` del release, así que no depende de que un release de GitHub dispare otro workflow. Dev publica un prerelease con el dist-tag `dev` cuando el pull request lleva el label `publish-dev`.
 
 ```yaml
 name: Publish
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [master]
   pull_request:
     types: [labeled, synchronize, reopened]
 
 permissions:
   contents: read
 
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  release:
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    uses: andes/shared-workflows/.github/workflows/semantic-release.yml@v1
+    with:
+      branches: "['master']"
+
   prod:
-    if: github.event_name == 'release'
+    needs: release
+    if: needs.release.outputs.published == 'true'
     permissions:
       contents: read
       id-token: write
     uses: andes/shared-workflows/.github/workflows/npm-publish.yml@v1
     with:
-      version: ${{ github.event.release.tag_name }}
+      version: ${{ needs.release.outputs.version }}
+      ref: ${{ needs.release.outputs.sha }}
 
   dev:
     if: >
@@ -316,6 +332,8 @@ jobs:
       prerelease_id: dev.${{ github.event.pull_request.number }}.${{ github.run_number }}
       dist_tag: dev
 ```
+
+semantic-release no sube la versión en `package.json`: `npm-publish.yml` la fija al publicar. Si el repo ya tiene tags de otra época, un `tagFormat` propio en `.releaserc.json` (por ejemplo `icons-v${version}`) evita que semantic-release tome el tag más alto de la historia, y hace falta un tag base con la última versión publicada (`icons-v1.1.30`) para que no arranque en 1.0.0.
 
 El job dev solo corre con pull requests del mismo repositorio: un fork no recibe `id-token`. El label lo pone alguien con permisos de triage, y funciona como compuerta.
 
