@@ -333,7 +333,7 @@ jobs:
       dist_tag: dev
 ```
 
-semantic-release no sube la versión en `package.json`: `npm-publish.yml` la fija al publicar. Si el repo ya tiene tags de otra época, un `tagFormat` propio en `.releaserc.json` (por ejemplo `icons-v${version}`) evita que semantic-release tome el tag más alto de la historia, y hace falta un tag base con la última versión publicada (`icons-v1.1.30`) para que no arranque en 1.0.0.
+semantic-release no sube la versión en `package.json`: `npm-publish.yml` la fija al publicar.
 
 El job dev solo corre con pull requests del mismo repositorio: un fork no recibe `id-token`. El label lo pone alguien con permisos de triage, y funciona como compuerta.
 
