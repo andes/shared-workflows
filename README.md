@@ -273,7 +273,7 @@ El repo tiene que ser público para que se genere la provenance, y `repository.u
 
 ### Inputs
 
-`version` default vacío: usa la de `package.json`. Acepta una `v` inicial. `prerelease_id` agrega `-<id>` a la versión y no se puede combinar con `dist_tag: latest`. `dist_tag` default `latest`. `ref` default vacío: usa el commit del caller. `install` y `build` default vacío: no corren nada. `dry_run` default `false`. Devuelve `version`, la versión publicada.
+`version` default vacío: usa la de `package.json`. Acepta una `v` inicial. `prerelease_id` agrega `-<id>` a la versión y no se puede combinar con `dist_tag: latest`. `dist_tag` default `latest`. `ref` default vacío: usa el commit del caller. `install` y `build` default vacío: no corren nada. `package_dir` default `.`: es la carpeta del paquete a publicar, por ejemplo `dist` cuando el build lo genera ahí. `build_node_version` default vacío: si se pasa, `install` y `build` corren con esa versión de Node (por ejemplo `18` para Angular) y la publicación siempre corre con `node-version`. `dry_run` default `false`. Devuelve `version`, la versión publicada.
 
 ### Cómo llamarlo
 

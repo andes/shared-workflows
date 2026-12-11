@@ -34,6 +34,21 @@ on:
         required: false
         type: string
         default: 24.x
+      build_node_version:
+        description: >
+          Versión de Node para install y build, si el proyecto no compila con node-version
+          (por ejemplo Angular con Node 18). Vacío usa node-version para todo. La publicación
+          siempre corre con node-version.
+        required: false
+        type: string
+        default: ""
+      package_dir:
+        description: >
+          Directorio del paquete a publicar, relativo al checkout. Por ejemplo dist cuando
+          el build genera el paquete en otra carpeta. Default es la raíz.
+        required: false
+        type: string
+        default: .
       install:
         description: Comando de instalación. Vacío no instala nada.
         required: false
@@ -69,9 +84,14 @@ jobs:
           VERSION: ${{ inputs.version }}
           PRERELEASE_ID: ${{ inputs.prerelease_id }}
           DIST_TAG: ${{ inputs.dist_tag }}
+          PACKAGE_DIR: ${{ inputs.package_dir }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ ! "${PACKAGE_DIR}" =~ ^(\.|[A-Za-z0-9_][A-Za-z0-9._/-]*)$ || "${PACKAGE_DIR}" == *..* ]]; then
+            echo "::error::package_dir inválido: ${PACKAGE_DIR}"
+            exit 1
+          fi
           semver='^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
           if [[ -n "${VERSION}" && ! "${VERSION}" =~ ${semver} ]]; then
             echo "::error::version no es semver: ${VERSION}"
@@ -97,6 +117,13 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.build_node_version || inputs.node-version }}
+          registry-url: https://registry.npmjs.org
+
+      - name: Setup Node para publicar
+        if: inputs.build_node_version != ''
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -128,6 +155,7 @@ jobs:
 
       - name: Fijar la versión
         id: version
+        working-directory: ${{ inputs.package_dir }}
         env:
           VERSION: ${{ inputs.version }}
           PRERELEASE_ID: ${{ inputs.prerelease_id }}
@@ -152,6 +180,7 @@ jobs:
           echo "value=${final}" >> "${GITHUB_OUTPUT}"
 
       - name: Publicar
+        working-directory: ${{ inputs.package_dir }}
         env:
           DIST_TAG: ${{ inputs.dist_tag }}
           DRY_RUN: ${{ inputs.dry_run }}
