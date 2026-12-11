@@ -255,6 +255,72 @@ jobs:
       dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
 ```
 
+## Publicar en npm
+
+`.github/workflows/npm-publish.yml` publica un paquete en npm con Trusted Publishing (OIDC). No usa `NPM_TOKEN`: el job pide un token de identidad a GitHub y npm lo valida. Corre en `ubuntu-26.04` con Node 24, que trae npm 11. Trusted Publishing necesita npm 11.5.1 o superior y el workflow lo verifica antes de publicar. La provenance se genera con `--provenance`.
+
+### Configurar npm (una vez por paquete)
+
+En npmjs.com → paquete → Settings → Trusted Publisher → GitHub Actions:
+
+- Organization: `andes`
+- Repository: el repo que llama
+- Workflow filename: el del **caller** (`publish.yml`), no `npm-publish.yml`. npm valida el workflow que dispara el run, no el reusable.
+- Environment: vacío, salvo que el job lo declare.
+- Allowed actions: solo publicar directo. El dist-tag se fija en el mismo `npm publish`, así que no hace falta manejar dist-tags.
+
+El repo tiene que ser público para que se genere la provenance, y `repository.url` de `package.json` tiene que apuntar a ese repo.
+
+### Inputs
+
+`version` default vacío: usa la de `package.json`. Acepta una `v` inicial. `prerelease_id` agrega `-<id>` a la versión y no se puede combinar con `dist_tag: latest`. `dist_tag` default `latest`. `ref` default vacío: usa el commit del caller. `install` y `build` default vacío: no corren nada. `dry_run` default `false`. Devuelve `version`, la versión publicada.
+
+### Cómo llamarlo
+
+npm acepta un solo workflow por paquete, así que prod y dev salen del mismo `publish.yml`. Prod publica con `latest` cuando se publica un release de GitHub. Dev publica un prerelease con el dist-tag `dev` cuando el pull request lleva el label `publish-dev`.
+
+```yaml
+name: Publish
+
+on:
+  release:
+    types: [published]
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  prod:
+    if: github.event_name == 'release'
+    permissions:
+      contents: read
+      id-token: write
+    uses: andes/shared-workflows/.github/workflows/npm-publish.yml@v1
+    with:
+      version: ${{ github.event.release.tag_name }}
+
+  dev:
+    if: >
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'labeled' || github.event.label.name == 'publish-dev') &&
+      contains(github.event.pull_request.labels.*.name, 'publish-dev')
+    permissions:
+      contents: read
+      id-token: write
+    uses: andes/shared-workflows/.github/workflows/npm-publish.yml@v1
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+      prerelease_id: dev.${{ github.event.pull_request.number }}.${{ github.run_number }}
+      dist_tag: dev
+```
+
+El job dev solo corre con pull requests del mismo repositorio: un fork no recibe `id-token`. El label lo pone alguien con permisos de triage, y funciona como compuerta.
+
+Cada push a un pull request con el label publica otro prerelease, porque `github.run_number` cambia. Un prerelease `X.Y.Z-dev.N.M` no mueve `latest`.
+
 ## Terraform
 
 `.github/workflows/terraform.yml` corre en el runner group `central-docker` (label `docker-central`).

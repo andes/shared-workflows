@@ -1,0 +1,165 @@
+name: npm publish
+
+# Publica un paquete en npm con Trusted Publishing (OIDC): sin NPM_TOKEN.
+# npm valida el workflow del caller, no este archivo. El Trusted Publisher del paquete
+# apunta al filename del workflow del repo que llama (publish.yml), no a npm-publish.yml.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: >
+          Versión a publicar, con o sin v inicial. Si está vacía se usa la de package.json.
+        required: false
+        type: string
+        default: ""
+      prerelease_id:
+        description: >
+          Sufijo de prerelease, por ejemplo dev.12.345. Se agrega a la versión como -<id>.
+          No se puede combinar con dist_tag latest.
+        required: false
+        type: string
+        default: ""
+      dist_tag:
+        description: Dist-tag de npm. Prod usa latest; los prereleases usan otro, por ejemplo dev.
+        required: false
+        type: string
+        default: latest
+      ref:
+        description: Commit o ref a publicar. Si está vacío usa el del caller.
+        required: false
+        type: string
+        default: ""
+      node-version:
+        description: Versión de Node. Trusted Publishing necesita npm 11.5.1 o superior.
+        required: false
+        type: string
+        default: 24.x
+      install:
+        description: Comando de instalación. Vacío no instala nada.
+        required: false
+        type: string
+        default: ""
+      build:
+        description: Comando de build previo a publicar. Vacío no corre nada.
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: Si es true, corre npm publish --dry-run y no publica.
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: Versión publicada, sin la v.
+        value: ${{ jobs.publish.outputs.version }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - name: Validar inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          PRERELEASE_ID: ${{ inputs.prerelease_id }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          semver='^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [[ -n "${VERSION}" && ! "${VERSION}" =~ ${semver} ]]; then
+            echo "::error::version no es semver: ${VERSION}"
+            exit 1
+          fi
+          if [[ -n "${PRERELEASE_ID}" && ! "${PRERELEASE_ID}" =~ ^[0-9A-Za-z.-]+$ ]]; then
+            echo "::error::prerelease_id inválido: ${PRERELEASE_ID}"
+            exit 1
+          fi
+          if [[ ! "${DIST_TAG}" =~ ^[a-z][a-z0-9._-]{0,63}$ ]]; then
+            echo "::error::dist_tag inválido: ${DIST_TAG}"
+            exit 1
+          fi
+          if [[ -n "${PRERELEASE_ID}" && "${DIST_TAG}" == "latest" ]]; then
+            echo "::error::Un prerelease no se puede publicar en el dist-tag latest."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          registry-url: https://registry.npmjs.org
+
+      - name: Verificar npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=11.5.1
+          current="$(npm --version)"
+          echo "npm ${current}"
+          if [[ "$(printf '%s\n' "${required}" "${current}" | sort -V | head -n1)" != "${required}" ]]; then
+            echo "::error::Trusted Publishing necesita npm ${required} o superior (hay ${current})."
+            exit 1
+          fi
+
+      - name: Instalar
+        if: inputs.install != ''
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: bash --noprofile --norc -euo pipefail -c "$INSTALL"
+
+      - name: Build
+        if: inputs.build != ''
+        env:
+          BUILD: ${{ inputs.build }}
+        run: bash --noprofile --norc -euo pipefail -c "$BUILD"
+
+      - name: Fijar la versión
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+          PRERELEASE_ID: ${{ inputs.prerelease_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${VERSION#v}"
+          if [[ -z "${base}" ]]; then
+            base="$(node -p "require('./package.json').version")"
+          fi
+          # Si la base ya es un prerelease, el sufijo se agrega con punto.
+          if [[ -n "${PRERELEASE_ID}" ]]; then
+            if [[ "${base}" == *-* ]]; then
+              final="${base}.${PRERELEASE_ID}"
+            else
+              final="${base}-${PRERELEASE_ID}"
+            fi
+          else
+            final="${base}"
+          fi
+          npm version "${final}" --no-git-tag-version --allow-same-version
+          echo "value=${final}" >> "${GITHUB_OUTPUT}"
+
+      - name: Publicar
+        env:
+          DIST_TAG: ${{ inputs.dist_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--provenance --access public --tag "${DIST_TAG}")
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          npm publish "${args[@]}"
